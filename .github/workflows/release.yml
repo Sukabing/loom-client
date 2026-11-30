@@ -83,40 +83,22 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config build-essential \
-            libgtk-3-dev liblzma-dev
+            libgtk-3-dev liblzma-dev libayatana-appindicator3-dev
       - name: pub get
         working-directory: app
         run: flutter pub get
       - name: build linux
         working-directory: app
-        run: flutter build linux --release 2>&1 | tee "$GITHUB_WORKSPACE/linux-build.log"
+        run: flutter build linux --release
       - name: Package Linux bundle
         shell: bash
         working-directory: app
         run: |
-          {
-            echo "--- build tree ---"
-            find build -maxdepth 6 -type d | sort
-            echo "--- bundle search ---"
-            bundle=$(find build -type d -name bundle | head -n 1)
-            echo "bundle=$bundle"
-            [ -n "$bundle" ] || exit 1
-            ls -la "$bundle"
-            tar -czf loom-client-linux-x64.tar.gz -C "$bundle" .
-            ls -la loom-client-linux-x64.tar.gz
-          } 2>&1 | tee "$GITHUB_WORKSPACE/linux-package.log"
-      - name: Push failure log
-        if: failure()
-        shell: bash
-        run: |
-          git config user.email "ci@loom.local"
-          git config user.name "loom-ci"
-          git checkout --orphan ci-logs-linux 2>/dev/null || git checkout -f ci-logs-linux
-          cp "$GITHUB_WORKSPACE/linux-build.log" build-error.log 2>/dev/null || true
-          cp "$GITHUB_WORKSPACE/linux-package.log" package-error.log 2>/dev/null || true
-          git add -f build-error.log package-error.log 2>/dev/null || true
-          git commit -m "capture linux error" || true
-          git push origin ci-logs-linux --force
+          bundle=$(find build/linux -type d -name bundle | head -n 1)
+          echo "bundle=$bundle"
+          [ -n "$bundle" ] || { echo "bundle dir not found"; exit 1; }
+          tar -czf loom-client-linux-x64.tar.gz -C "$bundle" .
+          ls -la loom-client-linux-x64.tar.gz
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -139,20 +121,8 @@ jobs:
         working-directory: app
         run: flutter pub get
       - name: build windows
-        shell: pwsh
         working-directory: app
-        run: flutter build windows --release 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE\windows-build.log"
-      - name: Push failure log
-        if: failure()
-        shell: bash
-        run: |
-          git config user.email "ci@loom.local"
-          git config user.name "loom-ci"
-          git checkout --orphan ci-logs-windows 2>/dev/null || git checkout -f ci-logs-windows
-          cp "$GITHUB_WORKSPACE/windows-build.log" build-error.log
-          git add -f build-error.log
-          git commit -m "capture windows build error" || true
-          git push origin ci-logs-windows --force
+        run: flutter build windows --release
       - name: Package Windows bundle
         shell: pwsh
         working-directory: app
