@@ -105,20 +105,26 @@ jobs:
         shell: bash
         working-directory: app
         run: |
-          cd build/linux/x64/release/bundle
-          tar -czf ../../loom-client-linux-x64.tar.gz .
-          ls -la ../../loom-client-linux-x64.tar.gz
+          bundle=$(find build/linux -type d -name bundle | head -n 1)
+          echo "bundle=$bundle"
+          if [ -z "$bundle" ]; then
+            echo "bundle dir not found; listing build/linux:" >&2
+            find build/linux -maxdepth 4 -type d | sort
+            exit 1
+          fi
+          tar -czf loom-client-linux-x64.tar.gz -C "$bundle" .
+          ls -la loom-client-linux-x64.tar.gz
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: loom-client-linux
-          path: app/build/linux/x64/release/loom-client-linux-x64.tar.gz
+          path: app/loom-client-linux-x64.tar.gz
           if-no-files-found: error
 
   build-windows:
     name: Build Windows
     needs: test
-    runs-on: windows-latest
+    runs-on: windows-2022
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
