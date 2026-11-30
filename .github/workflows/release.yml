@@ -97,23 +97,26 @@ jobs:
           git config user.email "ci@loom.local"
           git config user.name "loom-ci"
           git checkout --orphan ci-logs-linux 2>/dev/null || git checkout -f ci-logs-linux
-          cp "$GITHUB_WORKSPACE/linux-build.log" build-error.log
-          git add -f build-error.log
-          git commit -m "capture linux build error" || true
+          cp "$GITHUB_WORKSPACE/linux-build.log" build-error.log 2>/dev/null || true
+          cp "$GITHUB_WORKSPACE/linux-package.log" package-error.log 2>/dev/null || true
+          git add -f build-error.log package-error.log 2>/dev/null || true
+          git commit -m "capture linux error" || true
           git push origin ci-logs-linux --force
       - name: Package Linux bundle
         shell: bash
         working-directory: app
         run: |
-          bundle=$(find build/linux -type d -name bundle | head -n 1)
-          echo "bundle=$bundle"
-          if [ -z "$bundle" ]; then
-            echo "bundle dir not found; listing build/linux:" >&2
-            find build/linux -maxdepth 4 -type d | sort
-            exit 1
-          fi
-          tar -czf loom-client-linux-x64.tar.gz -C "$bundle" .
-          ls -la loom-client-linux-x64.tar.gz
+          {
+            echo "--- build/linux tree ---"
+            find build/linux -maxdepth 5 -type d | sort
+            echo "--- bundle search ---"
+            bundle=$(find build/linux -type d -name bundle | head -n 1)
+            echo "bundle=$bundle"
+            [ -n "$bundle" ] || exit 1
+            ls -la "$bundle"
+            tar -czf loom-client-linux-x64.tar.gz -C "$bundle" .
+            ls -la loom-client-linux-x64.tar.gz
+          } 2>&1 | tee "$GITHUB_WORKSPACE/linux-package.log"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -180,6 +183,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          find dist -type f | sort
-          gh release create "${{ github.ref_name }}" $(find dist -type f | sort) \
-            --generate-notes --title "${{ github.ref_name }}"
+          files=$(find dist -type f | sort)
+          echo "assets:"; echo "$files"
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            echo "release exists; uploading assets"
+            gh release upload "${{ github.ref_name }}" $files --clobber
+          else
+            echo "creating release"
+            gh release create "${{ github.ref_name }}" $files --generate-notes --title "${{ github.ref_name }}"
+          fi
