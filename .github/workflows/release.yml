@@ -90,6 +90,21 @@ jobs:
       - name: build linux
         working-directory: app
         run: flutter build linux --release 2>&1 | tee "$GITHUB_WORKSPACE/linux-build.log"
+      - name: Package Linux bundle
+        shell: bash
+        working-directory: app
+        run: |
+          {
+            echo "--- build tree ---"
+            find build -maxdepth 6 -type d | sort
+            echo "--- bundle search ---"
+            bundle=$(find build -type d -name bundle | head -n 1)
+            echo "bundle=$bundle"
+            [ -n "$bundle" ] || exit 1
+            ls -la "$bundle"
+            tar -czf loom-client-linux-x64.tar.gz -C "$bundle" .
+            ls -la loom-client-linux-x64.tar.gz
+          } 2>&1 | tee "$GITHUB_WORKSPACE/linux-package.log"
       - name: Push failure log
         if: failure()
         shell: bash
@@ -102,21 +117,6 @@ jobs:
           git add -f build-error.log package-error.log 2>/dev/null || true
           git commit -m "capture linux error" || true
           git push origin ci-logs-linux --force
-      - name: Package Linux bundle
-        shell: bash
-        working-directory: app
-        run: |
-          {
-            echo "--- build/linux tree ---"
-            find build/linux -maxdepth 5 -type d | sort
-            echo "--- bundle search ---"
-            bundle=$(find build/linux -type d -name bundle | head -n 1)
-            echo "bundle=$bundle"
-            [ -n "$bundle" ] || exit 1
-            ls -la "$bundle"
-            tar -czf loom-client-linux-x64.tar.gz -C "$bundle" .
-            ls -la loom-client-linux-x64.tar.gz
-          } 2>&1 | tee "$GITHUB_WORKSPACE/linux-package.log"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
