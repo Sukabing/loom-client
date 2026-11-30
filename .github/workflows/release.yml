@@ -1,0 +1,154 @@
+name: ci-release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: '3.32.8'
+
+jobs:
+  test:
+    name: Analyze + test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: pub get
+        working-directory: app
+        run: flutter pub get
+      - name: analyze
+        working-directory: app
+        run: flutter analyze
+      - name: test
+        working-directory: app
+        run: flutter test
+
+  build-android:
+    name: Build Android APK
+    needs: test
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: pub get
+        working-directory: app
+        run: flutter pub get
+      - name: build apk
+        working-directory: app
+        run: flutter build apk --release
+      - name: Locate APK
+        shell: bash
+        run: |
+          apk=$(find . -name 'app-release.apk' | head -n 1)
+          echo "APK=$apk"
+          [ -n "$apk" ] || { echo "APK not found"; exit 1; }
+          cp "$apk" loom-client-android.apk
+          ls -la loom-client-android.apk
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: loom-client-android-apk
+          path: loom-client-android.apk
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux
+    needs: test
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Install Linux build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev
+      - name: pub get
+        working-directory: app
+        run: flutter pub get
+      - name: build linux
+        working-directory: app
+        run: flutter build linux --release
+      - name: Package Linux bundle
+        shell: bash
+        working-directory: app
+        run: |
+          cd build/linux/x64/release/bundle
+          tar -czf ../../loom-client-linux-x64.tar.gz .
+          ls -la ../../loom-client-linux-x64.tar.gz
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: loom-client-linux
+          path: app/build/linux/x64/release/loom-client-linux-x64.tar.gz
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows
+    needs: test
+    runs-on: windows-latest
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: pub get
+        working-directory: app
+        run: flutter pub get
+      - name: build windows
+        working-directory: app
+        run: flutter build windows --release
+      - name: Package Windows bundle
+        shell: pwsh
+        working-directory: app
+        run: |
+          Compress-Archive -Path build/windows/x64/runner/Release/* `
+            -DestinationPath build/windows/x64/loom-client-windows-x64.zip
+          Get-Item build/windows/x64/loom-client-windows-x64.zip
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: loom-client-windows
+          path: app/build/windows/x64/loom-client-windows-x64.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [build-android, build-linux, build-windows]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -R dist
+          gh release create "${{ github.ref_name }}" dist/* \
+            --generate-notes --title "${{ github.ref_name }}"
