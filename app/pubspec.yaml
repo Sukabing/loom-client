@@ -1,0 +1,54 @@
+name: loom
+description: "Loom —— 个人自托管聊天客户端"
+publish_to: 'none'
+version: 1.2.1+20
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+  flutter: ">=3.32.0"
+
+# 注意：forui 0.14.x 需要 Flutter >= 3.32。
+# 如果你的 Flutter 更新（3.35+），可以升到 forui 0.15.x / 0.16.x。
+# 如果更老，降到 forui 0.13.x（需要 Flutter 3.32）或 0.11.x（Flutter 3.29）。
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # UI
+  forui: ^0.14.1
+
+  # 网络
+  dio: ^5.7.0
+  web_socket_channel: ^3.0.1
+
+  # 本地存储
+  sqflite: ^2.4.1
+  sqflite_common_ffi: ^2.3.4
+  path: ^1.9.0
+  path_provider: ^2.1.5
+  shared_preferences: ^2.3.3
+
+  # 状态
+  provider: ^6.1.2
+
+  # 富媒体
+  image_picker: ^1.1.2
+  file_picker: ^8.1.7
+  open_filex: ^4.6.0
+
+  crypto: ^3.0.5
+
+  # 工具
+  uuid: ^4.5.1
+  intl: ^0.20.2
+  flutter_local_notifications_windows: 2.0.1
+  archive: ^3.6.1
+  share_plus: ^10.1.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

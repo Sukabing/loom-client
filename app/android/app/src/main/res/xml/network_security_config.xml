@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  自建 IM 服务器默认跑在 http:// 上，Android 9 (API 28) 起默认禁止明文流量，
+  不放开的话所有请求会被系统直接掐掉，报
+  "CLEARTEXT communication to <ip> not permitted by network security policy"。
+
+  服务器可能填任意 IP（局域网 / Tailscale / 公网），没法枚举，
+  所以整体放开明文。等上了 HTTPS，把 cleartextTrafficPermitted 改成 false。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

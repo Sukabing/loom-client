@@ -1,0 +1,111 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:loom/data/models.dart';
+import 'package:loom/data/presence.dart';
+import 'package:loom/state/app_state.dart';
+import 'package:loom/ui/chat_header.dart';
+import 'package:loom/ui/chat_page.dart';
+
+/// 私聊头部三种状态 + 群聊不显示。
+///
+/// 在线状态是一行小字，最容易在「改布局」时被顺手删掉；而它一旦错了，
+/// 用户会拿"在线"去等一条根本不会回的回复。
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  Widget wrap(Widget child) => MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        builder: (context, c) => FTheme(
+          data: FThemes.zinc.light,
+          child: Material(child: c ?? const SizedBox.shrink()),
+        ),
+        home: Scaffold(body: Center(child: child)),
+      );
+
+  Future<void> pumpHeader(WidgetTester tester, PeerPresence? presence) =>
+      tester.pumpWidget(wrap(ChatHeaderTitle(
+        title: 'arch-desktop',
+        subtitle: 'r53q',
+        presence: presence,
+        onTap: () {},
+      )));
+
+  testWidgets('在线：显示绿点旁的「在线」，短码仍在', (tester) async {
+    await pumpHeader(tester, PeerPresence.online);
+    expect(find.text('arch-desktop'), findsOneWidget);
+    expect(find.text('r53q'), findsOneWidget);
+    expect(find.text('在线'), findsOneWidget);
+    expect(find.text('离线'), findsNothing);
+    expect(find.text('状态未知'), findsNothing);
+  });
+
+  testWidgets('离线：显示「离线」，不冒充在线', (tester) async {
+    await pumpHeader(tester, PeerPresence.offline);
+    expect(find.text('离线'), findsOneWidget);
+    expect(find.text('在线'), findsNothing);
+  });
+
+  testWidgets('未知：显示「状态未知」（失败 / 非 200 / 字段缺失都归这里）', (tester) async {
+    await pumpHeader(tester, PeerPresence.unknown);
+    expect(find.text('状态未知'), findsOneWidget);
+    expect(find.text('在线'), findsNothing);
+    expect(find.text('离线'), findsNothing);
+  });
+
+  testWidgets('presence 为 null（群聊 / 无 peer uid）：不显示任何状态文案', (tester) async {
+    await pumpHeader(tester, null);
+    expect(find.text('r53q'), findsOneWidget);
+    expect(find.text('在线'), findsNothing);
+    expect(find.text('离线'), findsNothing);
+    expect(find.text('状态未知'), findsNothing);
+  });
+
+  testWidgets('群聊聊天页头部不出现在线状态', (tester) async {
+    final app = AppState();
+    app.me = const Me(
+      uid: 1,
+      alias: 'a001',
+      displayName: '我',
+      deviceName: 'd',
+      platform: 'linux',
+      status: 1,
+    );
+    addTearDown(app.dispose);
+
+    const group = Conversation(
+      id: 'grp_1',
+      peerUid: 1,
+      peerAlias: '',
+      peerName: 'M2 测试群',
+      lastText: '',
+      lastTime: 0,
+      lastSeq: 0,
+      kind: 2,
+      memberCount: 3,
+      myRole: 2,
+      groupNo: '48020142',
+    );
+
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: app,
+      child: MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        builder: (context, c) => FTheme(
+          data: FThemes.zinc.light,
+          child: Material(child: c ?? const SizedBox.shrink()),
+        ),
+        home: const ChatPage(conversation: group),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('M2 测试群'), findsWidgets);
+    expect(find.text('状态未知'), findsNothing);
+    expect(find.text('在线'), findsNothing);
+    expect(find.text('离线'), findsNothing);
+  });
+}
