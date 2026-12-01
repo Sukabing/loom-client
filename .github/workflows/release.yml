@@ -82,15 +82,16 @@ jobs:
         run: |
           set -euo pipefail
           apk=app/build/app/outputs/flutter-apk/app-release.apk
-          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print -quit)
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           test -n "$apksigner"
-          signing_report=$("$apksigner" verify --print-certs "$apk")
-          fingerprint=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$signing_report")
+          signing_report=$("$apksigner" verify --print-certs-pem "$apk")
+          fingerprint=$(openssl x509 -outform DER <<< "$signing_report" | sha256sum)
+          fingerprint=${fingerprint%% *}
+          echo "Loom Android signing certificate SHA-256: $fingerprint"
           if [[ "$fingerprint" != "$LOOM_ANDROID_CERT_SHA256" ]]; then
-            echo "::error::APK signer does not match the Loom release certificate"
+            echo "::error::Expected Loom release certificate $LOOM_ANDROID_CERT_SHA256"
             exit 1
           fi
-          echo "Loom Android signing certificate SHA-256: $fingerprint"
           cp "$apk" loom-client-android.apk
 
       - name: Remove temporary keystore
