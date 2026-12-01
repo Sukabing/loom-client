@@ -50,17 +50,53 @@ jobs:
       - name: pub get
         working-directory: app
         run: flutter pub get
-      - name: build apk
-        working-directory: app
-        run: flutter build apk --release
-      - name: Locate APK
-        shell: bash
+      - name: Prepare Android release signing
+        env:
+          LOOM_ANDROID_KEYSTORE_BASE64: ${{ secrets.LOOM_ANDROID_KEYSTORE_BASE64 }}
+          LOOM_ANDROID_STORE_PASSWORD: ${{ secrets.LOOM_ANDROID_STORE_PASSWORD }}
+          LOOM_ANDROID_KEY_PASSWORD: ${{ secrets.LOOM_ANDROID_KEY_PASSWORD }}
+          LOOM_ANDROID_KEY_ALIAS: loom-release
         run: |
-          apk=$(find . -name 'app-release.apk' | head -n 1)
-          echo "APK=$apk"
-          [ -n "$apk" ] || { echo "APK not found"; exit 1; }
+          set -euo pipefail
+          if [[ -z "$LOOM_ANDROID_KEYSTORE_BASE64" || -z "$LOOM_ANDROID_STORE_PASSWORD" || -z "$LOOM_ANDROID_KEY_PASSWORD" ]]; then
+            echo "::error::Required Android release signing secrets are missing"
+            exit 1
+          fi
+          umask 077
+          keystore="$RUNNER_TEMP/loom-release.p12"
+          printf '%s' "$LOOM_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          fingerprint=$(keytool -exportcert -keystore "$keystore" -alias "$LOOM_ANDROID_KEY_ALIAS" \
+            -storepass:env LOOM_ANDROID_STORE_PASSWORD | sha256sum)
+          echo "LOOM_ANDROID_KEYSTORE=$keystore" >> "$GITHUB_ENV"
+          echo "LOOM_ANDROID_CERT_SHA256=${fingerprint%% *}" >> "$GITHUB_ENV"
+
+      - name: Build signed APK
+        working-directory: app
+        env:
+          LOOM_ANDROID_STORE_PASSWORD: ${{ secrets.LOOM_ANDROID_STORE_PASSWORD }}
+          LOOM_ANDROID_KEY_PASSWORD: ${{ secrets.LOOM_ANDROID_KEY_PASSWORD }}
+          LOOM_ANDROID_KEY_ALIAS: loom-release
+        run: flutter build apk --release
+
+      - name: Verify APK signing certificate and stage artifact
+        run: |
+          set -euo pipefail
+          apk=app/build/app/outputs/flutter-apk/app-release.apk
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print -quit)
+          test -n "$apksigner"
+          signing_report=$("$apksigner" verify --print-certs "$apk")
+          fingerprint=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$signing_report")
+          if [[ "$fingerprint" != "$LOOM_ANDROID_CERT_SHA256" ]]; then
+            echo "::error::APK signer does not match the Loom release certificate"
+            exit 1
+          fi
+          echo "Loom Android signing certificate SHA-256: $fingerprint"
           cp "$apk" loom-client-android.apk
-          ls -la loom-client-android.apk
+
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/loom-release.p12"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
