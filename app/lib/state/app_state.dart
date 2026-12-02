@@ -18,7 +18,6 @@ import '../core/typing_reporter.dart';
 import '../data/api.dart';
 import '../data/db.dart';
 import '../data/history.dart';
-import '../data/longing_status.dart';
 import '../data/media.dart';
 import '../data/models.dart';
 import '../data/sticker.dart';
@@ -56,8 +55,6 @@ class AppState extends ChangeNotifier {
   LocalDb db = LocalDb();
   String? _accountKey;
   String? get notificationAccount => _accountKey;
-  LongingStatus? _longingStatus;
-  LongingStatus? get longingStatus => _longingStatus;
   final _processingPushes = <(LocalDb, String)>{};
 
   /// 表情库服务：跟着账号走（切账号/服务器后重建）。未登录时 null。
@@ -253,8 +250,6 @@ class AppState extends ChangeNotifier {
     await next.open(accountKey: key);
     db = next;
     _accountKey = key;
-    _longingStatus?.dispose();
-    _longingStatus = LongingStatus();
     _stickerLibrary = StickerLibrary(db: next, accountKey: key);
     _messageCache.clear();
     _historyStates.clear();
@@ -668,8 +663,6 @@ class AppState extends ChangeNotifier {
     api.clear();
     token = null;
     _accountKey = null;
-    _longingStatus?.dispose();
-    _longingStatus = null;
     _stickerLibrary = null;
     _openChats.clear();
     final previous = db;
@@ -2414,7 +2407,6 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
-    _longingStatus?.dispose();
     _pushSub?.cancel();
     _ackSub?.cancel();
     _wsStateSub?.cancel();

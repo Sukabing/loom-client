@@ -5,10 +5,38 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:loom/data/models.dart';
+import 'package:loom/data/api.dart';
 import 'package:loom/data/presence.dart';
 import 'package:loom/state/app_state.dart';
 import 'package:loom/ui/chat_header.dart';
 import 'package:loom/ui/chat_page.dart';
+
+class _ProfileApi extends Api {
+  final requestedUids = <int?>[];
+  bool public = true;
+
+  @override
+  Future<ApiResult> userProfile({int? uid, String? alias}) async {
+    requestedUids.add(uid);
+    return ApiResult.success({'uid': uid, 'bio': '在睡觉', 'public': public});
+  }
+
+  @override
+  Future<ApiResult> peerOnline(int uid) async => ApiResult.success({
+    'uid': uid,
+    'state': 'online',
+  });
+}
+
+class _SignedInApp extends AppState {
+  final profileApi = _ProfileApi();
+
+  @override
+  Api get api => profileApi;
+
+  @override
+  String get notificationAccount => 'test-account';
+}
 
 /// 私聊头部三种状态 + 群聊不显示。
 ///
@@ -107,5 +135,50 @@ void main() {
     expect(find.text('状态未知'), findsNothing);
     expect(find.text('在线'), findsNothing);
     expect(find.text('离线'), findsNothing);
+  });
+
+  testWidgets('标题栏显示对方状态，输入框上方显示可编辑的我的状态', (tester) async {
+    final app = _SignedInApp();
+    addTearDown(app.dispose);
+    SharedPreferences.setMockInitialValues({'chat_status_test-account': '在写歌'});
+    const conversation = Conversation(
+      id: 'c2c_angel',
+      peerUid: 42,
+      peerAlias: '',
+      peerName: 'angel',
+      lastText: '',
+      lastTime: 0,
+      lastSeq: 0,
+    );
+    await tester.pumpWidget(ChangeNotifierProvider<AppState>.value(
+      value: app,
+      child: wrap(const ChatPage(conversation: conversation)),
+    ));
+    await tester.pumpAndSettle();
+
+    final header = find.byType(ChatHeaderTitle);
+    final status = find.descendant(of: header, matching: find.text('在睡觉'));
+    final id = find.descendant(of: header, matching: find.text('请先设置账号 ID'));
+    expect(status, findsOneWidget);
+    expect(app.profileApi.requestedUids, [42]);
+    expect(find.text('连接对方状态'), findsNothing);
+    expect(id, findsOneWidget);
+    expect(tester.getCenter(status).dy, closeTo(tester.getCenter(id).dy, 1));
+    expect(tester.getCenter(status).dx, greaterThan(tester.getCenter(id).dx));
+    final myStatus = find.text('在写歌');
+    expect(find.descendant(of: header, matching: myStatus), findsNothing);
+    expect(tester.getCenter(myStatus).dy, lessThan(tester.getCenter(find.byType(TextField)).dy));
+    await tester.tap(myStatus);
+    await tester.pumpAndSettle();
+    expect(find.text('编辑我的状态'), findsOneWidget);
+    expect(find.text('在睡觉'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    app.profileApi.public = false;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(status, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }
