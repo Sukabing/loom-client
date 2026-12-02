@@ -66,6 +66,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _quoteJumping = false;
   String? _syncError;
   AppState? _app;
+  ({String account, String conversation, String text})? _peerStatus;
+  int _peerProfileRequest = 0;
   final _dismissedRecalls = <String>{};
 
   /// 键盘遮住输入栏时补的高度（0 表示宿主已经处理过）。
@@ -148,6 +150,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (!mounted) return;
       _app!.watchOpenChat(widget.conversation.id, _isVisible);
       _refreshPresence();
+      unawaited(_refreshPeerStatus());
       _syncMessages();
     });
   }
@@ -166,6 +169,31 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final conv = widget.conversation;
     if (conv.isGroup || conv.peerUid <= 0) return;
     unawaited(_app!.presence.refresh(conv.peerUid));
+  }
+
+  Future<void> _refreshPeerStatus() async {
+    final app = _app!;
+    final account = app.notificationAccount;
+    final conv = widget.conversation;
+    if (account == null || conv.isGroup ||
+        (conv.peerUid <= 0 && conv.peerCustomId.isEmpty)) {
+      return;
+    }
+    final request = ++_peerProfileRequest;
+    final result = await app.api.userProfile(
+      uid: conv.peerUid > 0 ? conv.peerUid : null,
+      alias: conv.peerUid > 0 ? null : conv.peerCustomId,
+    );
+    if (!mounted || request != _peerProfileRequest ||
+        widget.conversation.id != conv.id || app.notificationAccount != account) {
+      return;
+    }
+    final data = result.data;
+    final profile = result.ok && data != null ? UserProfile.fromJson(data) : null;
+    final text = profile?.isPublic == true
+        ? profile!.bio.trim().characters.take(10).toString()
+        : '';
+    setState(() => _peerStatus = (account: account, conversation: conv.id, text: text));
   }
 
   /// 把一条 typing 状态交给长连接。
@@ -190,7 +218,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _typing.resume();
       // 回到前台且这一页确实在前面时补查一次在线状态（30 秒节流）。
-      if (_routeVisible()) _refreshPresence();
+      if (_routeVisible()) {
+        _refreshPresence();
+        unawaited(_refreshPeerStatus());
+      }
     } else {
       _typing.suspend();
     }
@@ -780,6 +811,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           builder: (_) => UserProfilePage(uid: conv2.peerUid, fallbackName: conv2.peerName),
         ),
       );
+      if (mounted) await _refreshPeerStatus();
       return;
     }
     await Navigator.of(context).push(
@@ -787,6 +819,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         builder: (_) => UserProfilePage(uid: conv.peerUid, fallbackName: conv.peerName),
       ),
     );
+    if (mounted) await _refreshPeerStatus();
   }
 
   @override
@@ -854,6 +887,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               // 单聊下面挂对方短码，群聊下面挂群短码 —— 同一个位置，一样的作用：
               // 让人一眼看到"这个会话对外的 id 是什么"，配置插件时直接抄。
               subtitle: _subtitle,
+              chatStatus: switch (_peerStatus) {
+                final status? when !widget.conversation.isGroup &&
+                    status.account == app.notificationAccount &&
+                    status.conversation == widget.conversation.id => status.text,
+                _ => '',
+              },
               presence: presence,
               onTap: _openSecondaryPage,
             );
@@ -873,13 +912,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (app.notificationAccount case final account?)
-              if (app.me case final me?)
-                MyChatStatus(
-                  key: ValueKey(account),
-                  account: account,
-                  longing: app.longingStatus,
-                  id: me.customId.isEmpty ? '${me.uid}' : me.customId,
-                ),
+              MyChatStatus(
+                key: ValueKey(account),
+                account: account,
+                id: app.me?.customId.isNotEmpty == true ? app.me!.customId : null,
+              ),
             if (_syncError case final error?)
               Row(
                 children: [

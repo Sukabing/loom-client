@@ -15,12 +15,14 @@ class ChatHeaderTitle extends StatelessWidget {
     required this.title,
     this.subtitle = '',
     this.presence,
+    this.chatStatus = '',
     this.onTap,
   });
 
   final String title;
   final String subtitle;
   final PeerPresence? presence;
+  final String chatStatus;
   final VoidCallback? onTap;
 
   @override
@@ -29,6 +31,7 @@ class ChatHeaderTitle extends StatelessWidget {
     final typography = context.theme.typography;
     final status = presence;
     final hasSubtitle = subtitle.isNotEmpty;
+    final hasChatStatus = chatStatus.isNotEmpty;
     final subtitleStyle =
         typography.xs.copyWith(color: colors.mutedForeground);
 
@@ -39,7 +42,7 @@ class ChatHeaderTitle extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          if (hasSubtitle || status != null)
+          if (hasSubtitle || status != null || hasChatStatus)
             Row(
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
@@ -53,7 +56,18 @@ class ChatHeaderTitle extends StatelessWidget {
                       style: subtitleStyle,
                     ),
                   ),
-                if (hasSubtitle && status != null)
+                if (hasSubtitle && hasChatStatus)
+                  Text(' · ', style: subtitleStyle),
+                if (hasChatStatus)
+                  Flexible(
+                    child: Text(
+                      chatStatus,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: subtitleStyle,
+                    ),
+                  ),
+                if ((hasSubtitle || hasChatStatus) && status != null)
                   Text(' · ', style: subtitleStyle),
                 if (status != null) ...[
                   _PresenceDot(presence: status),
