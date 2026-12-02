@@ -78,6 +78,22 @@ void main() {
     expect(app.sent, isEmpty);
   });
 
+  testWidgets('表情面板可直达独立管理页', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(wrap(seed(enterToSend: false)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.sentiment_satisfied_alt_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('管理表情包'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('浏览在线表情包'), findsOneWidget);
+    expect(find.text('导入'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('开关开启时 Enter 发送，输入框清空', (tester) async {
     final app = seed(enterToSend: true);
     await tester.pumpWidget(wrap(app));
