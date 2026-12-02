@@ -24,6 +24,7 @@ import 'chat_header.dart';
 import 'composer.dart';
 import 'group_settings_page.dart';
 import 'sticker_detail_page.dart';
+import 'my_chat_status.dart';
 import 'sticker_panel.dart';
 import 'user_profile_page.dart';
 
@@ -871,6 +872,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (app.notificationAccount case final account?)
+              if (app.me case final me?)
+                MyChatStatus(
+                  key: ValueKey(account),
+                  account: account,
+                  longing: app.longingStatus,
+                  id: me.customId.isEmpty ? '${me.uid}' : me.customId,
+                ),
             if (_syncError case final error?)
               Row(
                 children: [

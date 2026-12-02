@@ -9,14 +9,16 @@ import 'package:share_plus/share_plus.dart';
 import '../data/media.dart';
 import '../data/sticker.dart';
 import '../data/sticker_import.dart';
+import '../data/sticker_market.dart';
 import '../state/app_state.dart';
 
 /// 表情面板：在聊天输入区点表情按钮弹出。点一下立即发送，长按/右键管理。
 class StickerPanel extends StatefulWidget {
-  const StickerPanel({super.key, this.onPick});
+  const StickerPanel({super.key, this.onPick, this.manage = false});
 
   /// 点某个表情时回调（由聊天页负责发消息）。null 表示只浏览不发送。
   final void Function(Sticker sticker)? onPick;
+  final bool manage;
 
   @override
   State<StickerPanel> createState() => _StickerPanelState();
@@ -27,6 +29,9 @@ class _StickerPanelState extends State<StickerPanel> {
   bool _favoritesOnly = false;
   bool _loading = true;
   bool _importing = false;
+  bool _showMarket = false;
+  Future<List<MarketPack>>? _catalog;
+  List<Sticker> _all = const [];
 
   /// 全库统计（不受「收藏」筛选影响）。
   int _totalCount = 0;
@@ -44,10 +49,122 @@ class _StickerPanelState extends State<StickerPanel> {
     if (!mounted) return;
     setState(() {
       _stickers = _favoritesOnly ? all.where((s) => s.favorite).toList() : all;
+      _all = all;
       _totalCount = all.length;
       _totalBytes = all.fold<int>(0, (sum, s) => sum + s.size);
       _loading = false;
     });
+  }
+
+  Future<void> _openManager() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('管理表情包')),
+        body: const SafeArea(child: StickerPanel(manage: true)),
+      ),
+    ));
+    if (mounted) await _reload();
+  }
+
+  Future<void> _downloadPack(MarketPack pack) async {
+    final app = context.read<AppState>();
+    final library = app.stickerLibrary;
+    if (library == null || _importing) return;
+    setState(() => _importing = true);
+    try {
+      final report = await StickerMarket.install(
+        pack,
+        library,
+        isCurrent: () => identical(app.stickerLibrary, library),
+      );
+      if (!mounted) return;
+      await _reload();
+      if (mounted) _showReport(report);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(error is FormatException ? error.message : '下载失败，请重试'),
+      ));
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _removePack(MarketPack pack, List<Sticker> stickers) async {
+    final app = context.read<AppState>();
+    final library = app.stickerLibrary;
+    if (_importing || library == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('移除「${pack.name}」？'),
+        content: Text('将移除从这个表情包下载的 ${stickers.length} 张本地表情。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('移除')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || !identical(app.stickerLibrary, library) || _importing) return;
+    setState(() => _importing = true);
+    try {
+      for (final sticker in stickers) {
+        if (!identical(app.stickerLibrary, library)) break;
+        await library.delete(sticker);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('移除失败，请重试')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _importing = false);
+      if (mounted) await _reload();
+    }
+  }
+
+  Widget _marketList() {
+    return FutureBuilder(
+      future: _catalog,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(child: TextButton(
+            onPressed: () => setState(() => _catalog = StickerMarket.catalog()),
+            child: const Text('加载失败，重试'),
+          ));
+        }
+        final packs = snapshot.data;
+        if (packs == null) return const Center(child: CircularProgressIndicator());
+        if (packs.isEmpty) return const Center(child: Text('暂无可下载的表情包'));
+        return ListView.builder(
+          itemCount: packs.length,
+          itemBuilder: (context, i) {
+            final pack = packs[i];
+            final installed = _all.where((sticker) => sticker.source == StickerMarket.sourceOf(pack)).toList();
+            return ListTile(
+              title: Text(pack.name),
+              subtitle: Text(pack.description, maxLines: 2, overflow: TextOverflow.ellipsis),
+              trailing: Wrap(
+                children: [
+                  IconButton(
+                    tooltip: '下载 ${pack.name}',
+                    onPressed: _importing ? null : () => _downloadPack(pack),
+                    icon: const Icon(Icons.download_outlined),
+                  ),
+                  if (installed.isNotEmpty)
+                    IconButton(
+                      tooltip: '移除 ${pack.name}',
+                      onPressed: _importing ? null : () => _removePack(pack, installed),
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<File> _stickerFile(Sticker s) async {
@@ -144,7 +261,7 @@ class _StickerPanelState extends State<StickerPanel> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
+            if (widget.onPick != null) ListTile(
               leading: const Icon(Icons.send_outlined),
               title: const Text('发送'),
               onTap: () {
@@ -298,9 +415,35 @@ class _StickerPanelState extends State<StickerPanel> {
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
 
+    if (widget.manage && _showMarket) {
+      return Column(
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: _importing ? null : () => setState(() => _showMarket = false),
+              child: const Text('返回本地表情库'),
+            ),
+          ),
+          if (_importing) const LinearProgressIndicator(),
+          Expanded(child: _marketList()),
+        ],
+      );
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (widget.manage)
+          ListTile(
+            leading: const Icon(Icons.cloud_download_outlined),
+            title: const Text('浏览在线表情包'),
+            enabled: !_importing,
+            onTap: () => setState(() {
+              _catalog ??= StickerMarket.catalog();
+              _showMarket = true;
+            }),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
           child: Row(
@@ -318,28 +461,38 @@ class _StickerPanelState extends State<StickerPanel> {
                 showSelectedIcon: false,
               ),
               const Spacer(),
-              // 全库占用：始终按全库统计，不受「收藏」筛选影响。
-              Text(
+              if (!widget.manage) TextButton(
+                onPressed: _openManager,
+                child: const Text('管理表情包'),
+              ),
+              if (widget.manage) Text(
                 '$_totalCount 个 · ${Media.humanSize(_totalBytes)}',
                 style: context.theme.typography.xs
                     .copyWith(color: colors.mutedForeground),
               ),
-              const SizedBox(width: 4),
-              FButton.icon(
-                onPress: _importing ? null : _import,
-                child: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-              ),
-              FButton.icon(
-                onPress: _totalCount == 0 ? null : _export,
-                child: const Icon(Icons.file_download_outlined, size: 18),
-              ),
-              FButton.icon(
-                onPress: _totalCount == 0 ? null : _clearAll,
-                child: const Icon(Icons.delete_sweep_outlined, size: 18),
-              ),
             ],
           ),
         ),
+        if (widget.manage)
+          Wrap(
+            children: [
+              TextButton.icon(
+                onPressed: _importing ? null : _import,
+                icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                label: const Text('导入'),
+              ),
+              IconButton(
+                tooltip: '导出表情库',
+                onPressed: _importing || _totalCount == 0 ? null : _export,
+                icon: const Icon(Icons.file_download_outlined, size: 18),
+              ),
+              IconButton(
+                tooltip: '清空表情库',
+                onPressed: _importing || _totalCount == 0 ? null : _clearAll,
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+              ),
+            ],
+          ),
         if (_loading)
           const Padding(
             padding: EdgeInsets.all(24),
@@ -354,7 +507,7 @@ class _StickerPanelState extends State<StickerPanel> {
                 Icon(Icons.sentiment_satisfied_alt_outlined,
                     size: 36, color: colors.mutedForeground),
                 const SizedBox(height: 8),
-                Text('还没有表情，点右上角导入文件夹',
+                Text(widget.manage ? '还没有表情，可导入文件夹或在线下载' : '打开管理表情包以导入或下载',
                     style: context.theme.typography.sm
                         .copyWith(color: colors.mutedForeground)),
               ],
