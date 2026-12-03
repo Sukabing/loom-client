@@ -21,6 +21,7 @@ import '../state/app_state.dart';
 import 'avatar.dart';
 import 'chat_image.dart';
 import 'chat_header.dart';
+import 'chat_search_page.dart';
 import 'composer.dart';
 import 'group_settings_page.dart';
 import 'sticker_detail_page.dart';
@@ -62,6 +63,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _uploading = false;
   final Set<int> _mentions = {};
   ChatMessage? _quote;
+  String? _menuMessage;
   int? _historyAnchor;
   bool _quoteJumping = false;
   String? _syncError;
@@ -684,15 +686,81 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// 以前是 `showModalBottomSheet` —— 整个下半屏被顶起来，感觉像"换了一页"。
   /// 在长按位置显示操作菜单。这里用 `showMenu`：
   /// 它按长按的坐标定位，点外面就关，不打断阅读位置。
+  Future<void> _openSearch(AppState app) async {
+    final seq = await Navigator.of(context).push<int>(
+      MaterialPageRoute(builder: (_) => ChatSearchPage(api: app.api, cid: widget.conversation.id)),
+    );
+    if (mounted && seq != null) await _openQuotedMessage(seq);
+  }
+
+  Future<void> _editSentMessage(AppState app, ChatMessage message) async {
+    var draft = message.displayText;
+    String? error;
+    var saving = false;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => PopScope(
+          canPop: !saving,
+          child: AlertDialog(
+            title: const Text('编辑消息'),
+            content: TextFormField(
+              initialValue: draft,
+              autofocus: true,
+              maxLines: 6,
+              minLines: 2,
+              enabled: !saving,
+              onChanged: (text) => draft = text,
+              decoration: InputDecoration(errorText: error),
+            ),
+            actions: [
+              TextButton(onPressed: saving ? null : () => Navigator.pop(context), child: const Text('取消')),
+              FilledButton(
+                onPressed: saving ? null : () async {
+                  final text = draft.trim();
+                  if (text.isEmpty) {
+                    refresh(() => error = '请输入消息内容');
+                    return;
+                  }
+                  if (text == message.displayText.trim()) {
+                    Navigator.pop(context);
+                    return;
+                  }
+                  refresh(() { saving = true; error = null; });
+                  final String? failure;
+                  try {
+                    failure = await app.editMessage(message, text);
+                  } catch (_) {
+                    if (!context.mounted) return;
+                    refresh(() { saving = false; error = '编辑失败，请重试'; });
+                    return;
+                  }
+                  if (!context.mounted) return;
+                  if (failure == null) {
+                    Navigator.pop(context);
+                  } else {
+                    refresh(() { saving = false; error = failure; });
+                  }
+                },
+                child: const Text('保存'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _showMessageMenu(
     AppState app,
     ChatMessage m,
     Offset globalPosition,
   ) async {
-    if (m.recalled) return;
+    if (m.recalled || _menuMessage != null) return;
     final mine = m.fromUid == app.me?.uid;
     final canRecall = m.serverId != null &&
         (mine || widget.conversation.canRecallOthers);
+    final canEdit = mine && m.kind == MsgKind.text && m.serverId != null && m.state == MsgState.sent;
     final canCopy = m.kind == MsgKind.text && m.displayText.trim().isNotEmpty;
     final canMention = widget.conversation.isGroup && !mine && m.fromUid > 0;
     final canDownload = m.state == MsgState.sent && m.fileId != null;
@@ -718,6 +786,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ],
           ),
         ),
+      if (canEdit)
+        const PopupMenuItem(value: 'edit', child: Text('编辑消息')),
       if (canRecall)
         PopupMenuItem(
           value: 'recall',
@@ -733,18 +803,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     ];
     if (items.isEmpty) return;
 
-    final picked = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        globalPosition.dx,
-        globalPosition.dy,
-        size.width - globalPosition.dx,
-        size.height - globalPosition.dy,
-      ),
-      items: items,
-    );
+    setState(() => _menuMessage = m.clientMsgId);
+    String? picked;
+    try {
+      picked = await showMenu<String>(
+        context: context,
+        requestFocus: false,
+        position: RelativeRect.fromRect(
+          globalPosition & Size.zero, Offset.zero & size,
+        ),
+        items: items,
+      );
+    } finally {
+      if (mounted) setState(() => _menuMessage = null);
+    }
     if (picked == null || !mounted) return;
 
+    if (picked == 'edit') {
+      await _editSentMessage(app, m);
+      return;
+    }
     if (picked == 'quote') {
       setState(() => _quote = m);
       return;
@@ -869,8 +947,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             child: const Icon(Icons.arrow_back_rounded),
           ),
         ],
-        suffixes: widget.conversation.isGroup
-            ? [
+        suffixes: [
+          FButton.icon(
+            onPress: () => _openSearch(app),
+            child: const Tooltip(message: '搜索聊天', child: Icon(Icons.search)),
+          ),
+          if (widget.conversation.isGroup)
                 FButton.icon(
                   onPress: () async {
                     await Navigator.of(context).push(
@@ -883,8 +965,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   },
                   child: const Icon(Icons.more_horiz),
                 ),
-              ]
-            : const [],
+        ],
         title: ListenableBuilder(
           listenable: app.presence,
           builder: (context, _) {
@@ -1088,6 +1169,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       child: _Bubble(
                         message: m,
                         mine: mine,
+                        selected: _menuMessage == m.clientMsgId,
                         // 群聊里才显示发送者；单聊看气泡左右就知道是谁
                         showSender: widget.conversation.isGroup && !mine,
                         onRetry: () => app.resend(m),
@@ -1158,6 +1240,7 @@ class _TimeDivider extends StatelessWidget {
 class _Bubble extends StatelessWidget {
   final ChatMessage message;
   final bool mine;
+  final bool selected;
 
   /// 群聊里别人的消息：左侧画出头像，气泡上方标出发言人。
   final bool showSender;
@@ -1168,6 +1251,7 @@ class _Bubble extends StatelessWidget {
   const _Bubble({
     required this.message,
     required this.mine,
+    required this.selected,
     required this.onRetry,
     this.showSender = false,
     this.token,
@@ -1217,6 +1301,13 @@ class _Bubble extends StatelessWidget {
           )
         : null;
 
+    final displayedBubble = selected
+        ? ColorFiltered(
+            key: const ValueKey('selected-message'),
+            colorFilter: const ColorFilter.mode(Colors.black26, BlendMode.srcATop),
+            child: bubble,
+          )
+        : bubble;
     final body = showSender
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1230,10 +1321,10 @@ class _Bubble extends StatelessWidget {
                       .copyWith(color: context.theme.colors.mutedForeground),
                 ),
               ),
-              bubble,
+              displayedBubble,
             ],
           )
-        : bubble;
+        : displayedBubble;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
@@ -1290,12 +1381,22 @@ class _TextBubble extends StatelessWidget {
           bottomRight: Radius.circular(mine ? 4 : 14),
         ),
       ),
-      child: Text(
-        message.displayText,
-        style: context.theme.typography.sm.copyWith(
-          color: mine ? colors.primaryForeground : colors.secondaryForeground,
-          height: 1.45,
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            message.displayText,
+            style: context.theme.typography.sm.copyWith(
+              color: mine ? colors.primaryForeground : colors.secondaryForeground,
+              height: 1.45,
+            ),
+          ),
+          if (message.editedAt > 0)
+            Text('已编辑', style: context.theme.typography.xs.copyWith(
+              color: (mine ? colors.primaryForeground : colors.secondaryForeground).withValues(alpha: .72),
+            )),
+        ],
       ),
     );
   }

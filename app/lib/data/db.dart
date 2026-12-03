@@ -207,6 +207,7 @@ CREATE TABLE convs (
       // 旧缓存丢失了类型。保留未知值，服务端历史合并时可补齐。
       'kind': 'INTEGER NOT NULL DEFAULT 0',
       'recalled': 'INTEGER NOT NULL DEFAULT 0',
+      'edited_at': 'INTEGER NOT NULL DEFAULT 0',
       "from_name": "TEXT NOT NULL DEFAULT ''",
       "from_avatar": "TEXT NOT NULL DEFAULT ''",
     });
@@ -259,7 +260,7 @@ CREATE TABLE IF NOT EXISTS stickers (
 
   /// 幂等写入：同一 client_msg_id 重复 upsert 不会产生两条。
   Future<void> upsertMessage(ChatMessage m) async {
-    await _d.insert('messages', {
+    final values = {
       'client_msg_id': m.clientMsgId,
       'server_id': m.serverId,
       'cid': m.cid,
@@ -271,8 +272,28 @@ CREATE TABLE IF NOT EXISTS stickers (
       'kind': m.kind,
       'created_at': m.createdAt,
       'state': m.state.index,
-      'recalled': m.recalled ? 1 : 0,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+      'edited_at': m.editedAt,
+    };
+    final columns = values.keys.join(', ');
+    final marks = List.filled(values.length, '?').join(', ');
+    await _d.rawInsert(
+      'INSERT OR REPLACE INTO messages ($columns, recalled) '
+      'SELECT $marks, max(?, coalesce((SELECT recalled FROM messages WHERE client_msg_id = ?), 0)) '
+      'WHERE NOT EXISTS (SELECT 1 FROM messages WHERE client_msg_id = ? AND edited_at > ?)',
+      [...values.values, m.recalled ? 1 : 0, m.clientMsgId, m.clientMsgId, m.editedAt],
+    );
+    if (m.serverId case final int id when m.recalled) await markRecalled(id);
+  }
+
+  Future<bool> refreshEditedPreview(ChatMessage message) async {
+    if (message.recalled) return false;
+    final affected = await _d.rawUpdate(
+      'UPDATE convs SET last_text = (SELECT content FROM messages WHERE client_msg_id = ?) '
+      'WHERE cid = ? AND last_seq = ? AND EXISTS ('
+      'SELECT 1 FROM messages WHERE client_msg_id = ? AND recalled = 0)',
+      [message.clientMsgId, message.cid, message.seq, message.clientMsgId],
+    );
+    return affected > 0;
   }
 
   Future<void> confirmMessage({
@@ -392,6 +413,7 @@ CREATE TABLE IF NOT EXISTS stickers (
       kind: r['kind'] as int? ?? 0,
       createdAt: r['created_at'] as int? ?? 0,
       state: MsgState.values[stateIdx.clamp(0, MsgState.values.length - 1)],
+      editedAt: r['edited_at'] as int? ?? 0,
       recalled: (r['recalled'] as int? ?? 0) == 1,
     );
   }

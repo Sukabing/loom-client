@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../core/config.dart';
+import 'models.dart';
 
 /// 错误分类 —— 这个区分是这个 App 不锁人的关键。
 ///
@@ -553,6 +554,23 @@ class Api {
   Future<ApiResult> dismissGroup(int id) => _req('DELETE', '/api/groups/$id');
 
   // ─── 撤回 ──────────────────────────────────────────────
+
+  Future<ApiResult> editMessage(ChatMessage message, String text) => _req(
+        'PATCH', '/api/conversations/${Uri.encodeComponent(message.cid)}/messages/${message.serverId}',
+        body: {'text': text, 'edited_at': message.editedAt},
+      );
+
+  Future<ApiResult> getMessage(String cid, int id) =>
+      _req('GET', '/api/conversations/${Uri.encodeComponent(cid)}/messages/$id');
+
+  Future<ApiResult> searchMessages(String cid, String text, {required bool attachments, int? before}) {
+    final params = Uri(queryParameters: {
+      'q': text,
+      'scope': attachments ? 'attachments' : 'text',
+      if (before != null) 'before_seq': '$before',
+    }).query;
+    return _req('GET', '/api/conversations/${Uri.encodeComponent(cid)}/messages/search?$params');
+  }
 
   Future<ApiResult> recallMessage(String cid, int msgId) =>
       _req('POST', '/api/messages/$msgId/recall?cid=$cid');

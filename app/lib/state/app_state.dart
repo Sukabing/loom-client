@@ -1132,6 +1132,42 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  Future<String?> editMessage(ChatMessage message, String text) async {
+    final database = db;
+    final result = await api.editMessage(message, text);
+    if (db != database) return '账号已切换';
+    final row = result.data?['message'];
+    if (!result.ok || row is! Map<String, dynamic>) {
+      if (result.statusCode == 409 && message.serverId != null) {
+        final latest = await api.getMessage(message.cid, message.serverId!);
+        final updated = latest.data?['message'];
+        if (latest.ok && updated is Map<String, dynamic>) {
+          await _applyMessageEdit(database, ChatMessage.fromServer(updated));
+        }
+      }
+      return result.statusCode == 404
+          ? '当前服务器暂不支持编辑，或原消息已不存在'
+          : result.message ?? '编辑失败，请重试';
+    }
+    await _applyMessageEdit(database, ChatMessage.fromServer(row));
+    return null;
+  }
+
+  Future<void> _applyMessageEdit(LocalDb database, ChatMessage message) async {
+    if (database != db || !database.isOpen || message.serverId == null) return;
+    await database.upsertMessage(message);
+    if (database != db) return;
+    final previewChanged = await database.refreshEditedPreview(message);
+    if (database != db) return;
+    if (previewChanged) {
+      final updated = await database.conversations();
+      if (database != db) return;
+      conversations = updated;
+    }
+    _updateCachedByServerId(message.serverId!, (current) => preferMessage(current, message));
+    notifyListeners();
+  }
+
   /// 有待处理的好友申请数
   int get pendingRequestCount =>
       friendRequests.where((r) => r.pending && r.toUid == (me?.uid ?? -1)).length;
@@ -1933,26 +1969,72 @@ class AppState extends ChangeNotifier {
   }
 
   /// 拉离线事件，把断线期间错过的好友/会话变更补齐。
-  Future<void> pullEvents() async {
+  final _eventPulls = <LocalDb, Future<void>>{};
+  final _eventPullAgain = <LocalDb>{};
+  static const _messageEditedEvent = 7;
+
+  Future<void> pullEvents() {
+    final database = db;
+    final account = _accountKey;
+    if (account == null) return Future.value();
+    final pending = _eventPulls[database];
+    if (pending != null) {
+      _eventPullAgain.add(database);
+      return pending;
+    }
+    return _eventPulls.putIfAbsent(database, () async {
+      try {
+        do {
+          await _pullAccountEvents(database, account);
+        } while (_eventPullAgain.remove(database) && database == db);
+      } finally {
+        _eventPullAgain.remove(database);
+        _eventPulls.remove(database);
+      }
+    });
+  }
+
+  Future<void> _pullAccountEvents(LocalDb database, String account) async {
     final prefs = await SharedPreferences.getInstance();
-    final accountKey = _accountKey;
-    if (accountKey == null) return;
-    final cursorKey = 'last_event_id_$accountKey';
-    final after = prefs.getInt(cursorKey) ?? 0;
-
-    final r = await api.pullEvents(after);
-    if (!r.ok || r.data == null || _accountKey != accountKey) return;
-
-    final events = (r.data!['events'] as List?) ?? [];
-    final cursor = r.data!['next_after_id'] as int? ?? after;
-
-    if (events.isNotEmpty) {
+    final cursorKey = 'last_event_id_$account';
+    var after = prefs.getInt(cursorKey) ?? 0;
+    var refreshSocial = false;
+    while (database == db && _accountKey == account) {
+      final result = await api.pullEvents(after);
+      if (!result.ok || result.data == null || database != db) break;
+      final events = (result.data!['events'] as List?) ?? [];
+      final cursor = result.data!['next_after_id'] as int? ?? after;
+      if (events.isEmpty || cursor <= after) break;
+      for (final event in events.whereType<Map>()) {
+        if (event['kind'] != _messageEditedEvent) {
+          refreshSocial = true;
+          continue;
+        }
+        final payload = event['payload'];
+        if (payload is! Map) continue;
+        final cid = payload['cid'];
+        final id = payload['msg_id'];
+        if (cid is! String || id is! int) continue;
+        if (database != db) return;
+        final latest = await api.getMessage(cid, id);
+        if (database != db) return;
+        final row = latest.data?['message'];
+        if (latest.ok && row is Map<String, dynamic>) {
+          await _applyMessageEdit(database, ChatMessage.fromServer(row));
+        } else if (latest.statusCode != 403 && latest.statusCode != 404) {
+          return;
+        }
+      }
+      if (database != db) return;
+      await prefs.setInt(cursorKey, cursor);
+      after = cursor;
+    }
+    if (refreshSocial && database == db) {
       await refreshFriendRequests();
       await refreshGroupInvites();
       await refreshFriends();
       await refreshConversations();
     }
-    if (_accountKey == accountKey) await prefs.setInt(cursorKey, cursor);
   }
 
   static const _systemPushChannel = MethodChannel('loom/notifications');

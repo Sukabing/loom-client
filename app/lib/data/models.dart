@@ -394,6 +394,7 @@ class ChatMessage {
   final int createdAt;
   final MsgState state;
   final bool recalled;
+  final int editedAt;
 
   /// 发送者名字 / 头像：群聊气泡直接用它渲染，不用再查成员表。
   /// 服务端 join users 得来；对方关掉资料公开时头像为空。
@@ -411,6 +412,7 @@ class ChatMessage {
     required this.state,
     this.kind = MsgKind.text,
     this.recalled = false,
+    this.editedAt = 0,
     this.fromName = '',
     this.fromAvatar = '',
   });
@@ -464,6 +466,7 @@ class ChatMessage {
         state: state ?? this.state,
         kind: kind,
         recalled: recalled ?? this.recalled,
+        editedAt: editedAt,
         fromName: fromName,
         fromAvatar: fromAvatar,
       );
@@ -479,6 +482,7 @@ class ChatMessage {
         createdAt: j['created_at'] as int? ?? 0,
         state: MsgState.sent,
         kind: j['kind'] as int? ?? 1,
+        editedAt: j['edited_at'] as int? ?? 0,
         recalled: (j['status'] as int? ?? 0) == 1,
         fromName: j['from_name'] as String? ?? '',
         fromAvatar: j['from_avatar'] as String? ?? '',
@@ -495,6 +499,7 @@ class ChatMessage {
         'state': state.index,
         'kind': kind,
         'recalled': recalled ? 1 : 0,
+        'edited_at': editedAt,
       };
 }
 
