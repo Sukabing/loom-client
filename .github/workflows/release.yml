@@ -213,5 +213,10 @@ jobs:
               exit 1
             fi
           done
+          notes="docs/release-notes/${RELEASE_TAG}.md"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "::error::Add human-readable release notes in $notes"
+            exit 1
+          fi
           gh release create "$RELEASE_TAG" "${assets[@]}" \
-            --verify-tag --generate-notes --title "$RELEASE_TAG"
+            --verify-tag --notes-file "$notes" --title "$RELEASE_TAG"
