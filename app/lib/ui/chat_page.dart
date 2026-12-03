@@ -66,8 +66,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _quoteJumping = false;
   String? _syncError;
   AppState? _app;
-  ({String account, String conversation, String text})? _peerStatus;
+  ({String account, String conversation, String? handle, String text})? _peerDetails;
   int _peerProfileRequest = 0;
+
+  ({String? handle, String text})? get _currentPeerDetails {
+    final details = _peerDetails;
+    final conv = widget.conversation;
+    if (details == null || conv.isGroup || details.conversation != conv.id ||
+        details.account != _app?.notificationAccount) {
+      return null;
+    }
+    return (handle: details.handle, text: details.text);
+  }
   final _dismissedRecalls = <String>{};
 
   /// 键盘遮住输入栏时补的高度（0 表示宿主已经处理过）。
@@ -193,7 +203,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final text = profile?.isPublic == true
         ? profile!.bio.trim().characters.take(10).toString()
         : '';
-    setState(() => _peerStatus = (account: account, conversation: conv.id, text: text));
+    final handle = profile?.handle ?? _currentPeerDetails?.handle;
+    setState(() => _peerDetails = (
+      account: account, conversation: conv.id, handle: handle, text: text,
+    ));
   }
 
   /// 把一条 typing 状态交给长连接。
@@ -786,7 +799,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (c.groupNo.isNotEmpty) return '群号 ${c.groupNo}';
       return '';
     }
-    return c.peerCustomId.isNotEmpty ? '@${c.peerCustomId}' : '请先设置账号 ID';
+    final handle = _currentPeerDetails?.handle ?? c.peerCustomId;
+    return handle.isNotEmpty ? '@$handle' : '请先设置账号 ID';
   }
 
   /// 点头名字进二级页：单聊去对方资料，群聊去群设置。
@@ -887,12 +901,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               // 单聊下面挂对方短码，群聊下面挂群短码 —— 同一个位置，一样的作用：
               // 让人一眼看到"这个会话对外的 id 是什么"，配置插件时直接抄。
               subtitle: _subtitle,
-              chatStatus: switch (_peerStatus) {
-                final status? when !widget.conversation.isGroup &&
-                    status.account == app.notificationAccount &&
-                    status.conversation == widget.conversation.id => status.text,
-                _ => '',
-              },
+              chatStatus: _currentPeerDetails?.text ?? '',
               presence: presence,
               onTap: _openSecondaryPage,
             );
