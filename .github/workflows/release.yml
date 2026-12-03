@@ -134,6 +134,8 @@ jobs:
           bundle=$(find build/linux -type d -name bundle | head -n 1)
           echo "bundle=$bundle"
           [ -n "$bundle" ] || { echo "bundle dir not found"; exit 1; }
+          install -m 755 ../tools/install/linux/*.sh "$bundle/"
+          install -m 644 android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png "$bundle/loom.png"
           tar -czf loom-client-linux-x64.tar.gz -C "$bundle" .
           ls -la loom-client-linux-x64.tar.gz
       - name: Upload artifact
@@ -175,6 +177,7 @@ jobs:
           }
           Expand-Archive -Path $archive -DestinationPath $sqlite -Force
           Copy-Item -Path (Join-Path $sqlite 'sqlite3.dll') -Destination $bundle
+          Copy-Item -Path '../tools/install/windows/*' -Destination $bundle
           Compress-Archive -Path "$bundle/*" `
             -DestinationPath build/windows/x64/loom-client-windows-x64.zip
 

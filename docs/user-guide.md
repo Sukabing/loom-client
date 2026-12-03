@@ -1,6 +1,18 @@
 # Loom Client 安装与使用
 
-## 构建与安装
+## 使用发布包安装
+
+从 [GitHub Releases](https://github.com/Sukabing/loom-client/releases) 下载带安装脚本的版本。先把压缩包完整解压到一个单独的目录。
+
+| 平台 | 安装和升级 | 卸载 |
+| --- | --- | --- |
+| Windows x64 | 双击 `install.cmd`，然后从开始菜单打开 Loom。 | 从开始菜单选择「Uninstall Loom」，或双击 `uninstall.cmd`。 |
+| Linux x64 | 在解压目录运行 `bash install.sh`，然后从应用菜单打开 Loom。 | 运行 `bash ~/.local/opt/loom-client/uninstall.sh`。 |
+| Android | 安装发布页上的 APK。覆盖安装需要使用同一签名证书。 | 从系统的应用设置卸载。 |
+
+Windows 和 Linux 都安装到当前用户目录。Windows 使用 `%LOCALAPPDATA%\Programs\Loom Client`，Linux 使用 `~/.local/opt/loom-client`。升级时先完全退出 Loom（包括托盘），再运行新版安装脚本。已有便携版可以同时保留。卸载脚本清理程序和菜单入口，保留本机聊天数据和设置。
+
+## 从源码构建
 
 在目标平台上安装 Flutter 和对应工具链。仓库的 Dart SDK 约束为 3.8 或以上且低于 4，原发布流程使用 Flutter 3.32.8。运行 `flutter doctor -v` 并处理目标平台报告的问题。Android 需要 Android SDK 和 JDK，Linux 需要 C++、CMake、Ninja、pkg-config 和 GTK 开发库，Windows 需要 Visual Studio 的 C++ 桌面开发工具。
 
