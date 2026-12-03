@@ -18,7 +18,9 @@ class _ProfileApi extends Api {
   @override
   Future<ApiResult> userProfile({int? uid, String? alias}) async {
     requestedUids.add(uid);
-    return ApiResult.success({'uid': uid, 'bio': '在睡觉', 'public': public});
+    return ApiResult.success({
+      'uid': uid, 'custom_id': 'angel-id', 'bio': '在睡觉', 'public': public,
+    });
   }
 
   @override
@@ -158,7 +160,8 @@ void main() {
 
     final header = find.byType(ChatHeaderTitle);
     final status = find.descendant(of: header, matching: find.text('在睡觉'));
-    final id = find.descendant(of: header, matching: find.text('请先设置账号 ID'));
+    final id = find.descendant(of: header, matching: find.text('@angel-id'));
+    expect(find.text('请先设置账号 ID'), findsNothing);
     expect(status, findsOneWidget);
     expect(app.profileApi.requestedUids, [42]);
     expect(find.text('连接对方状态'), findsNothing);
@@ -179,6 +182,7 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
     expect(status, findsNothing);
+    expect(id, findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
