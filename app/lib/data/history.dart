@@ -158,7 +158,9 @@ List<ChatMessage> mergeMessages(
 
 /// 同一条消息的两个版本里挑更可信的：已 ack（有 serverId / sent）优先。
 ChatMessage preferMessage(ChatMessage current, ChatMessage incoming) {
-  final winner = _rank(incoming) > _rank(current) ? incoming : current;
+  final winner = incoming.editedAt != current.editedAt
+      ? (incoming.editedAt > current.editedAt ? incoming : current)
+      : (_rank(incoming) > _rank(current) ? incoming : current);
   final loser = identical(winner, current) ? incoming : current;
   final seq = winner.seq > loser.seq ? winner.seq : loser.seq;
   return ChatMessage(
@@ -172,6 +174,7 @@ ChatMessage preferMessage(ChatMessage current, ChatMessage incoming) {
     createdAt: winner.createdAt != 0 ? winner.createdAt : loser.createdAt,
     state: _betterState(winner.state, loser.state),
     recalled: current.recalled || incoming.recalled,
+    editedAt: winner.editedAt,
     fromName: winner.fromName.isNotEmpty ? winner.fromName : loser.fromName,
     fromAvatar: winner.fromAvatar.isNotEmpty ? winner.fromAvatar : loser.fromAvatar,
   );
