@@ -1,0 +1,2 @@
+tools/install/linux/*.sh text eol=lf
+tools/install/windows/*.cmd text eol=crlf
