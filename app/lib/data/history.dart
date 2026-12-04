@@ -193,6 +193,7 @@ MsgState _betterState(MsgState a, MsgState b) {
   int rank(MsgState s) => switch (s) {
         MsgState.sent => 3,
         MsgState.sending => 2,
+        MsgState.queued => 2,
         MsgState.failed => 1,
       };
   return rank(a) >= rank(b) ? a : b;

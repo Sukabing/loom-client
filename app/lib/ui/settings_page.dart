@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:provider/provider.dart';
@@ -8,6 +10,7 @@ import 'package:provider/provider.dart';
 import '../core/config.dart';
 import '../core/device.dart';
 import '../core/diagnostics.dart';
+import '../core/control_diagnostics.dart';
 import '../core/message_notifications.dart';
 import '../core/version.dart';
 import '../data/media.dart';
@@ -620,27 +623,39 @@ class _SettingsPageState extends State<SettingsPage> {
                 }
               },
             ),
-          if (Platform.isAndroid)
-            FTile(
-              prefix: const Icon(Icons.file_download_outlined),
-              title: const Text('导出调试日志'),
-              subtitle: const Text('保存本次运行的连接和通知记录。'),
-              onPress: () async {
-                try {
-                  final saved = await const MethodChannel('loom/notifications')
-                      .invokeMethod<bool>('exportDiagnostics', {
-                    'text': 'Loom $appVersion\n${Diagnostics.export()}\n',
-                  });
-                  if (saved == true && context.mounted) {
-                    showFToast(context: context, title: const Text('已保存调试日志'));
+          FTile(
+            prefix: const Icon(Icons.file_download_outlined),
+            title: const Text('导出调试日志'),
+            subtitle: const Text('导出本次运行的连接事件、控件结构和操作记录，最多 10 MB。'),
+            onPress: () async {
+              try {
+                ControlDiagnostics.captureCurrent?.call();
+                final text = 'Loom $appVersion\n${Diagnostics.export()}\n';
+                final bytes = Uint8List.fromList(utf8.encode(text));
+                final bool saved;
+                if (Platform.isAndroid) {
+                  saved = await const MethodChannel('loom/notifications')
+                      .invokeMethod<bool>('exportDiagnostics', {'text': text}) == true;
+                } else {
+                  final path = await FilePicker.platform.saveFile(
+                    fileName: 'loom-diagnostics.txt',
+                    bytes: bytes,
+                  );
+                  if (path != null && (Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
+                    await File(path).writeAsBytes(bytes);
                   }
-                } on PlatformException {
-                  if (context.mounted) showFToast(context: context, title: const Text('日志导出失败'));
-                } on MissingPluginException {
-                  if (context.mounted) showFToast(context: context, title: const Text('此安装包不支持导出'));
+                  saved = path != null;
                 }
-              },
-            ),
+                if (saved && context.mounted) {
+                  showFToast(context: context, title: const Text('已保存调试日志'));
+                }
+              } catch (_) {
+                if (context.mounted) {
+                  showFToast(context: context, title: const Text('日志导出失败'));
+                }
+              }
+            },
+          ),
           sectionLabel('聊天'),
           FTileGroup(
             children: [
