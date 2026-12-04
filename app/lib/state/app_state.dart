@@ -546,7 +546,10 @@ class AppState extends ChangeNotifier {
       if (s != WsState.live) activeTyping?.connectionLost();
       if (conn == ConnState.online) lastOnlineAt = DateTime.now();
       // 状态页的「最近连通」用这条记录：连接建立成功（含重连成功）的时刻。
-      if (s == WsState.live) lastWsConnectedAt = DateTime.now();
+      if (s == WsState.live) {
+        lastWsConnectedAt = DateTime.now();
+        unawaited(_flushStickerQueue());
+      }
       notifyListeners();
     });
 
@@ -642,6 +645,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _clearCredentials() async {
+    _stickerRetry?.cancel();
     if (Platform.isAndroid && systemPushEnabled) {
       final pending = _systemPushTask;
       _systemPushGeneration++;
@@ -886,7 +890,108 @@ class AppState extends ChangeNotifier {
     required StickerMeta meta,
     void Function(double)? onProgress,
   }) async {
-    return _sendMedia(cid, path, MsgKind.image, stickerMeta: meta, onProgress: onProgress);
+    final database = db;
+    final uid = me?.uid;
+    if (uid == null || !database.isOpen) return '登录尚未就绪';
+    if (!await File(path).exists()) return '表情文件不存在';
+    if (database != db) return '账号已切换';
+    final message = ChatMessage(
+      clientMsgId: const Uuid().v4(),
+      cid: cid,
+      seq: 0,
+      fromUid: uid,
+      kind: MsgKind.image,
+      content: jsonEncode({
+        'pending_sticker_path': path,
+        'name': meta.name,
+        'desc': meta.desc,
+      }),
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+      state: MsgState.queued,
+    );
+    await database.upsertMessage(message);
+    if (database != db) return '账号已切换';
+    _mergeIntoCache(cid, [message]);
+    Diagnostics.add('sticker.queued');
+    notifyListeners();
+    unawaited(_flushStickerQueue());
+    return null;
+  }
+
+  final _flushingStickers = <LocalDb>{};
+  final _stickerFlushPending = <LocalDb>{};
+  Timer? _stickerRetry;
+  static const _stickerDeferred = 'sticker_deferred';
+
+  Map<String, dynamic>? _localSticker(ChatMessage message) {
+    if (message.kind != MsgKind.image || message.serverId != null) return null;
+    try {
+      final data = jsonDecode(message.content);
+      if (data is Map<String, dynamic> && data['pending_sticker_path'] is String) {
+        return data;
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
+  Future<void> _flushStickerQueue() async {
+    final database = db;
+    if (!database.isOpen || ws?.state != WsState.live) return;
+    if (!_flushingStickers.add(database)) {
+      _stickerFlushPending.add(database);
+      return;
+    }
+    try {
+      while (database == db && ws?.state == WsState.live) {
+        _stickerFlushPending.remove(database);
+        final queued = await database.queuedStickers();
+        if (database != db) break;
+        if (queued.isEmpty) {
+          if (_stickerFlushPending.contains(database)) continue;
+          break;
+        }
+        final message = queued.first;
+        final local = _localSticker(message);
+        final error = local == null
+            ? await _trySend(message.cid, message.clientMsgId, message.content,
+                message.createdAt, kind: message.kind, queueOnTransportError: true)
+            : await _sendMedia(
+                message.cid, local['pending_sticker_path'] as String, message.kind,
+                stickerMeta: StickerMeta(isSticker: true, name: local['name'] as String,
+                  desc: local['desc'] as String),
+                queued: message,
+              );
+        if (database != db) return;
+        if (error == _stickerDeferred) {
+          _retryQueuedStickers(database);
+          return;
+        }
+        if (error != null) {
+          await database.markFailed(message.clientMsgId);
+          if (database != db) return;
+          _updateCachedMessage(message.cid, message.clientMsgId,
+            (current) => current.copyWith(state: MsgState.failed));
+          Diagnostics.add('sticker.send_failed');
+          notifyListeners();
+        }
+      }
+    } catch (error) {
+      Diagnostics.add('sticker.queue_error', {'type': error.runtimeType.toString()});
+      _retryQueuedStickers(database);
+    } finally {
+      _stickerFlushPending.remove(database);
+      _flushingStickers.remove(database);
+    }
+  }
+
+  void _retryQueuedStickers(LocalDb database) {
+    if (database != db || ws?.state != WsState.live) return;
+    _stickerRetry?.cancel();
+    _stickerRetry = Timer(const Duration(seconds: 8), () {
+      if (database == db) unawaited(_flushStickerQueue());
+    });
   }
 
   Future<String?> sendFile(String cid, String path, {void Function(double)? onProgress}) async {
@@ -898,8 +1003,10 @@ class AppState extends ChangeNotifier {
     String path,
     int kind, {
     StickerMeta? stickerMeta,
+    ChatMessage? queued,
     void Function(double)? onProgress,
   }) async {
+    final database = db;
     final file = File(path);
     if (!await file.exists()) return '文件不存在';
     final size = await file.length();
@@ -908,16 +1015,17 @@ class AppState extends ChangeNotifier {
 
     // 1. 秒传
     final md5sum = await Media.md5Of(path);
+    if (database != db) return '账号已切换';
     if (md5sum != null) {
       final chk = await api.fileCheck(md5sum, size);
+      if (database != db) return '账号已切换';
       if (chk.ok && chk.data?['hit'] == true) {
         final f = chk.data!['file'] as Map<String, dynamic>;
         onProgress?.call(1);
-        final sent = await _sendMediaMessage(cid, kind, f['id'] as String, size,
+        return _sendMediaMessage(cid, kind, f['id'] as String, size,
             width: f['width'] as int? ?? 0, height: f['height'] as int? ?? 0,
             name: file.uri.pathSegments.last,
-            stickerMeta: stickerMeta);
-        return sent ? null : '发送失败，请重试';
+            stickerMeta: stickerMeta, queued: queued);
       }
     }
 
@@ -927,8 +1035,11 @@ class AppState extends ChangeNotifier {
       final (iw, ih) = await Media.imageSize(path);
       w = iw; h = ih;
     }
+    if (database != db) return '账号已切换';
     final up = await api.uploadFile(path, md5: md5sum, width: w, height: h,
         onProgress: (p) => onProgress?.call(0.05 + p * 0.9));
+    if (database != db) return '账号已切换';
+    if (queued != null && up.kind == ApiErrorKind.network) return _stickerDeferred;
     if (!up.ok || up.data?['file'] == null) {
       return up.message ?? '上传失败';
     }
@@ -936,12 +1047,11 @@ class AppState extends ChangeNotifier {
     onProgress?.call(1);
 
     // 3. 发消息
-    final sent = await _sendMediaMessage(cid, kind, f['id'] as String,
+    return _sendMediaMessage(cid, kind, f['id'] as String,
         f['size'] as int? ?? size,
         width: f['width'] as int? ?? w, height: f['height'] as int? ?? h,
         name: file.uri.pathSegments.last,
-        stickerMeta: stickerMeta);
-    return sent ? null : '发送失败，请重试';
+        stickerMeta: stickerMeta, queued: queued);
   }
 
   /// 发一条媒体消息。
@@ -949,7 +1059,7 @@ class AppState extends ChangeNotifier {
   /// 返回是否真的送到服务端：WS 不在线、请求非 0 都算失败。以前这里是
   /// void，调用方无论如何都返回「成功」，表现就是「图片发出去了但对面
   /// 收不到，界面还不报错」。
-  Future<bool> _sendMediaMessage(
+  Future<String?> _sendMediaMessage(
     String cid,
     int kind,
     String fileId,
@@ -958,6 +1068,7 @@ class AppState extends ChangeNotifier {
     required int height,
     required String name,
     StickerMeta? stickerMeta,
+    ChatMessage? queued,
   }) async {
     final content = buildImageContent(
       fileId: fileId,
@@ -968,8 +1079,9 @@ class AppState extends ChangeNotifier {
       stickerMeta: stickerMeta,
     );
 
-    final clientMsgId = const Uuid().v4();
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final database = db;
+    final clientMsgId = queued?.clientMsgId ?? const Uuid().v4();
+    final now = queued?.createdAt ?? DateTime.now().millisecondsSinceEpoch;
 
     final message = ChatMessage(
       clientMsgId: clientMsgId,
@@ -978,55 +1090,19 @@ class AppState extends ChangeNotifier {
       fromUid: me!.uid,
       content: content,
       createdAt: now,
-      state: MsgState.sending,
+      state: queued == null ? MsgState.sending : MsgState.queued,
       kind: kind,
     );
-    await db.upsertMessage(message);
-    _mergeIntoCache(cid, [message]);
-    notifyListeners();
-
-    final w = ws;
-    if (w == null || w.state != WsState.live) {
-      await db.markFailed(clientMsgId);
-      _updateCachedMessage(cid, clientMsgId, (m) => m.copyWith(state: MsgState.failed));
-      notifyListeners();
-      return false;
+    await database.upsertMessage(message);
+    if (database != db) return '账号已切换';
+    if (queued == null) {
+      _mergeIntoCache(cid, [message]);
+    } else {
+      _updateCachedMessage(cid, clientMsgId, (_) => message);
     }
-    final r = await w.request(Cmd.send, {
-      'client_msg_id': clientMsgId,
-      'cid': cid,
-      'kind': kind,
-      'content': content,
-    });
-    if (r['code'] == 0) {
-      final d = r['data'] as Map<String, dynamic>?;
-      await db.confirmMessage(
-        clientMsgId: clientMsgId,
-        serverId: d?['msg_id'] as int? ?? 0,
-        seq: d?['seq'] as int? ?? 0,
-      );
-      await _touchConversation(
-          cid,
-          stickerMeta != null && stickerMeta.isSticker
-              ? '[表情]'
-              : (kind == MsgKind.image ? '[图片]' : '[文件]'),
-          now, d?['seq'] as int? ?? 0);
-      _updateCachedMessage(
-        cid,
-        clientMsgId,
-        (m) => m.copyWith(
-          serverId: d?['msg_id'] as int? ?? 0,
-          seq: d?['seq'] as int? ?? 0,
-          state: MsgState.sent,
-        ),
-      );
-      notifyListeners();
-      return true;
-    }
-    await db.markFailed(clientMsgId);
-    _updateCachedMessage(cid, clientMsgId, (m) => m.copyWith(state: MsgState.failed));
     notifyListeners();
-    return false;
+    return _trySend(cid, clientMsgId, content, now, kind: kind,
+        queueOnTransportError: queued != null);
   }
 
   // ─── 表情库 ────────────────────────────────────────────
@@ -1354,6 +1430,7 @@ class AppState extends ChangeNotifier {
         id: cid,
         peerUid: peer.uid,
         peerAlias: peer.alias,
+        peerCustomId: peer.customId,
         peerName: peer.displayName,
         lastText: '',
         lastTime: 0,
@@ -1366,6 +1443,7 @@ class AppState extends ChangeNotifier {
       conversations = updated;
       notifyListeners();
     }
+    if (!online) unawaited(ws?.reconnectIfStale() ?? Future<void>.value());
     return (c, null);
   }
 
@@ -1794,10 +1872,12 @@ class AppState extends ChangeNotifier {
   }
 
   Future<String?> _trySend(
-      String cid, String clientMsgId, String content, int createdAt) async {
+      String cid, String clientMsgId, String content, int createdAt,
+      {int kind = MsgKind.text, bool queueOnTransportError = false}) async {
     final database = db;
     final w = ws;
     if (w == null || w.state != WsState.live) {
+      if (queueOnTransportError) return _stickerDeferred;
       // 离线：留在 Failed，等用户点重发或网络恢复
       await db.markFailed(clientMsgId);
       _updateCachedMessage(cid, clientMsgId, (m) => m.copyWith(state: MsgState.failed));
@@ -1806,22 +1886,33 @@ class AppState extends ChangeNotifier {
       return '实时连接未就绪，请联网后重发';
     }
 
-    final r = await w.sendMessage(
-      clientMsgId: clientMsgId,
-      cid: cid,
-      content: content,
-    );
+    final r = await w.request(Cmd.send, {
+      'client_msg_id': clientMsgId,
+      'cid': cid,
+      'content': content,
+      'kind': kind,
+    });
     Diagnostics.add('send.ack', {'code': r['code']});
     if (database != db) return '账号已切换，请重试';
+    if (queueOnTransportError && const {5901, 5903, 5904}.contains(r['code'])) {
+      return _stickerDeferred;
+    }
 
     if (r['code'] == 0) {
       final d = r['data'] as Map<String, dynamic>?;
-      await db.confirmMessage(
+      await database.confirmMessage(
         clientMsgId: clientMsgId,
         serverId: d?['msg_id'] as int? ?? 0,
         seq: d?['seq'] as int? ?? 0,
       );
-      await _touchConversation(cid, content, createdAt, d?['seq'] as int? ?? 0);
+      if (database != db) return '账号已切换，请重试';
+      final preview = switch (kind) {
+        MsgKind.image => parseStickerMeta(content).isSticker ? '[表情]' : '[图片]',
+        MsgKind.file => '[文件]',
+        _ => content,
+      };
+      await _touchConversation(cid, preview, createdAt, d?['seq'] as int? ?? 0);
+      if (database != db) return '账号已切换，请重试';
       _updateCachedMessage(
         cid,
         clientMsgId,
@@ -1844,10 +1935,19 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> resend(ChatMessage m) async {
+    if (_localSticker(m) != null ||
+        (m.kind == MsgKind.image && parseStickerMeta(m.content).isSticker)) {
+      await db.upsertMessage(m.copyWith(state: MsgState.queued));
+      _updateCachedMessage(m.cid, m.clientMsgId,
+          (message) => message.copyWith(state: MsgState.queued));
+      notifyListeners();
+      unawaited(_flushStickerQueue());
+      return;
+    }
     await db.upsertMessage(m.copyWith(state: MsgState.sending));
     _updateCachedMessage(m.cid, m.clientMsgId, (message) => message.copyWith(state: MsgState.sending));
     notifyListeners();
-    await _trySend(m.cid, m.clientMsgId, m.content, m.createdAt);
+    await _trySend(m.cid, m.clientMsgId, m.content, m.createdAt, kind: m.kind);
   }
 
   // ─── 正在输入（1005）──────────────────────────────────
@@ -2364,11 +2464,14 @@ class AppState extends ChangeNotifier {
 
   Future<void> _touchConversation(
       String cid, String text, int time, int seq) async {
-    var c = await db.conversation(cid);
+    final database = db;
+    final uid = me?.uid;
+    final c = await database.conversation(cid);
+    if (database != db || uid == null) return;
     if (c == null) {
-      final peerUid = peerOf(cid, me!.uid);
+      final peerUid = peerOf(cid, uid);
       if (peerUid == 0) return;
-      await db.upsertConversation(Conversation(
+      await database.upsertConversation(Conversation(
         id: cid,
         peerUid: peerUid,
         peerAlias: '',
@@ -2377,11 +2480,14 @@ class AppState extends ChangeNotifier {
         lastTime: time,
         lastSeq: seq,
       ));
+      if (database != db) return;
       await refreshConversations();
       return;
     }
-    await db.touchConversation(cid: cid, lastText: text, lastTime: time, lastSeq: seq);
-    conversations = await db.conversations();
+    await database.touchConversation(cid: cid, lastText: text, lastTime: time, lastSeq: seq);
+    if (database != db) return;
+    final updated = await database.conversations();
+    if (database == db) conversations = updated;
   }
 
   // ─── 外观 ──────────────────────────────────────────────
@@ -2489,6 +2595,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _stickerRetry?.cancel();
     _pushSub?.cancel();
     _ackSub?.cancel();
     _wsStateSub?.cancel();

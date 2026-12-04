@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'core/version.dart';
+import 'core/control_diagnostics.dart';
 import 'core/linux_debug.dart';
 import 'data/models.dart';
 import 'state/app_state.dart';
@@ -142,7 +143,7 @@ class _LoomAppState extends State<LoomApp> {
       final dark = Theme.of(ctx).brightness == Brightness.dark;
       return FTheme(
         data: dark ? FThemes.zinc.dark : FThemes.zinc.light,
-        child: FToaster(child: child ?? const SizedBox.shrink()),
+        child: FToaster(child: ControlDiagnostics(child: child ?? const SizedBox.shrink())),
       );
     }
 

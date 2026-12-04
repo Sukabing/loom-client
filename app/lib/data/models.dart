@@ -20,6 +20,7 @@ enum MsgState {
   sending, // 已乐观插入本地，等 ack
   sent, // 收到 ack，有 server_id 和 seq
   failed, // 重试耗尽或服务端拒绝
+  queued, // 表情包等待连接或上传
 }
 
 class Me {

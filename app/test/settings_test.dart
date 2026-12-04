@@ -188,7 +188,10 @@ void main() {
       of: find.text('回车发送消息'),
       matching: find.byType(FTile),
     );
-    await tester.tap(find.descendant(of: tile, matching: find.byType(FSwitch)));
+    final toggle = find.descendant(of: tile, matching: find.byType(FSwitch));
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
     await tester.pumpAndSettle();
 
     expect(app.enterToSend, isTrue);

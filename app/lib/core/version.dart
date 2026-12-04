@@ -9,7 +9,7 @@
 ///   3. 服务端 main.go 的 AppVersion / Milestone
 library;
 
-const String appVersion = '1.2.1';
+const String appVersion = '1.4.1-fix1';
 const String appMilestone = 'M8';
 
 /// 一眼能看出版本的小字，用在登录页和「我的」卡片上

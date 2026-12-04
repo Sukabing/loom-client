@@ -325,7 +325,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final box = _footerKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     final media = MediaQuery.of(context);
-    final inset = media.viewInsets.bottom;
+    final inset = media.viewInsets.bottom > media.viewPadding.bottom
+        ? media.viewInsets.bottom
+        : media.viewPadding.bottom;
     final contentBottom = box.localToGlobal(Offset(0, box.size.height)).dy;
     final keyboardTop = media.size.height - inset;
     final needed =
@@ -583,14 +585,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       showFToast(context: context, title: const Text('表情文件不存在'));
       return;
     }
-    setState(() => _uploading = true);
     final err = await app.sendSticker(
       widget.conversation.id,
       file.path,
       meta: StickerMeta(isSticker: true, name: sticker.name, desc: sticker.desc),
     );
     if (!mounted) return;
-    setState(() => _uploading = false);
     if (err != null) {
       showFToast(
         context: context,
@@ -598,6 +598,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         description: Text(err),
         icon: const Icon(Icons.error_outline),
       );
+    } else if (!app.online) {
+      showFToast(context: context, title: const Text('表情已排队，连接恢复后自动发送'));
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
   }
@@ -1007,6 +1009,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 account: account,
                 id: app.me?.customId.isNotEmpty == true ? app.me!.customId : null,
               ),
+            if (app.loggedIn && !app.online)
+              Row(
+                children: [
+                  Expanded(child: Text(app.conn == ConnState.connecting
+                      ? '正在连接服务器…' : '实时连接未就绪')),
+                  if (app.conn != ConnState.connecting)
+                    TextButton(onPressed: app.refreshAfterResume, child: const Text('重连')),
+                ],
+              ),
             if (_syncError case final error?)
               Row(
                 children: [
@@ -1278,6 +1289,12 @@ class _Bubble extends StatelessWidget {
 
     final Widget bubble;
     switch (message.kind) {
+      case MsgKind.image when message.fileId == null &&
+          (message.state == MsgState.queued || message.state == MsgState.failed):
+        bubble = Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text(message.state == MsgState.queued ? '表情待发送' : '表情发送失败'),
+        );
       case MsgKind.image:
         bubble = _ImageBubble(message: message, mine: mine);
       case MsgKind.file:
@@ -1333,6 +1350,11 @@ class _Bubble extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (avatar != null) avatar,
+          if (mine && message.state == MsgState.queued)
+            const Padding(
+              padding: EdgeInsets.all(4),
+              child: Tooltip(message: '等待发送', child: Icon(Icons.schedule, size: 16)),
+            ),
           if (mine && (sending || failed)) ...[
             failed
                 ? InkWell(

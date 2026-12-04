@@ -335,6 +335,12 @@ CREATE TABLE IF NOT EXISTS stickers (
     return rows.isNotEmpty;
   }
 
+  Future<List<ChatMessage>> queuedStickers() async {
+    final rows = await _d.query('messages', where: 'state = ?',
+        whereArgs: [MsgState.queued.index], orderBy: 'created_at ASC');
+    return rows.map(messageFromRow).toList();
+  }
+
   Future<List<ChatMessage>> messagesOf(String cid) async {
     final rows = await _d.query(
       'messages',

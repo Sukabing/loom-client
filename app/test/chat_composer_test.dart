@@ -154,6 +154,15 @@ void main() {
     expect(tester.testTextInput.isVisible, isTrue);
   });
 
+  testWidgets('Android 输入框不进入系统导航栏安全区', (tester) async {
+    tester.view.viewPadding = FakeViewPadding(bottom: 48 * tester.view.devicePixelRatio);
+    addTearDown(tester.view.resetViewPadding);
+    await tester.pumpWidget(wrap(seed(enterToSend: false), platform: TargetPlatform.android));
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(find.byType(TextField)).dy,
+        lessThanOrEqualTo(tester.view.physicalSize.height / tester.view.devicePixelRatio - 48));
+  });
+
   testWidgets('编辑已发送的文本并显示已编辑标记', (tester) async {
     final app = seed(enterToSend: false);
     app.debugPrependMessages(c2c.id, [
