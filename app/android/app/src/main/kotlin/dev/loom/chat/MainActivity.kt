@@ -24,7 +24,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val channelName = "loom/device"
     private var notifications: MethodChannel? = null
-    private var logExport: Pair<String, MethodChannel.Result>? = null
+    private var logExport: Pair<ByteArray, MethodChannel.Result>? = null
     private val logExportRequest = 42
     private val banners by lazy { LoomNotifications(applicationContext) }
     private val notificationManager
@@ -108,11 +108,11 @@ class MainActivity : FlutterActivity() {
                     "showMessage" -> result.success(banners.showMessage(call))
                     "testBanner" -> result.success(banners.notifyMessage("banner-test", call.argument("title"), call.argument("body"), call.argument("sender"), test = true))
                     "exportDiagnostics" -> {
-                        val text = call.argument<String>("text")
-                        if (text == null || text.length > 128_000 || logExport != null) {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        if (bytes == null || bytes.size > 10_000_000 || logExport != null) {
                             result.error("EXPORT", "Invalid or pending export", null)
                         } else {
-                            logExport = text to result
+                            logExport = bytes to result
                             try {
                                 startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                                     .addCategory(Intent.CATEGORY_OPENABLE)
@@ -170,19 +170,21 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != logExportRequest) return
-        val (text, reply) = logExport ?: return
+        val (bytes, reply) = logExport ?: return
         logExport = null
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) {
             reply.success(false)
             return
         }
-        try {
-            val output = contentResolver.openOutputStream(uri, "wt") ?: error("No output stream")
-            output.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
-            reply.success(true)
-        } catch (e: Exception) {
-            reply.error("EXPORT", "Cannot write the diagnostic file", null)
+        kotlin.concurrent.thread(name = "loom-log-export") {
+            try {
+                val output = contentResolver.openOutputStream(uri, "wt") ?: error("No output stream")
+                output.use { it.write(bytes) }
+                runOnUiThread { reply.success(true) }
+            } catch (e: Exception) {
+                runOnUiThread { reply.error("EXPORT", "Cannot write the diagnostic file", null) }
+            }
         }
     }
 

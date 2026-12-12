@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -13,6 +12,7 @@ import '../core/diagnostics.dart';
 import '../core/control_diagnostics.dart';
 import '../core/message_notifications.dart';
 import '../core/version.dart';
+import '../core/diagnostic_export.dart';
 import '../data/media.dart';
 import '../state/app_state.dart';
 import 'avatar.dart';
@@ -630,12 +630,10 @@ class _SettingsPageState extends State<SettingsPage> {
             onPress: () async {
               try {
                 ControlDiagnostics.captureCurrent?.call();
-                final text = 'Loom $appVersion\n${Diagnostics.export()}\n';
-                final bytes = Uint8List.fromList(utf8.encode(text));
+                final bytes = diagnosticFileBytes();
                 final bool saved;
                 if (Platform.isAndroid) {
-                  saved = await const MethodChannel('loom/notifications')
-                      .invokeMethod<bool>('exportDiagnostics', {'text': text}) == true;
+                  saved = await saveAndroidDiagnostics(bytes);
                 } else {
                   final path = await FilePicker.platform.saveFile(
                     fileName: 'loom-diagnostics.txt',
