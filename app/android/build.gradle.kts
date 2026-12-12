@@ -1,8 +1,12 @@
 allprojects {
     repositories {
-        // Flutter engine 的 AAR 不在 maven central，在 Google 的 download.flutter.io。
-        // 国内直连会 TLS 握手失败，用官方镜像。
-        maven { url = uri("https://storage.flutter-io.cn/download.flutter.io") }
+        // Use the upstream Flutter engine repository on GitHub runners.
+        // Keep the regional mirror for local builds.
+        if (System.getenv("GITHUB_ACTIONS") == "true") {
+            maven { url = uri("https://storage.googleapis.com/download.flutter.io") }
+        } else {
+            maven { url = uri("https://storage.flutter-io.cn/download.flutter.io") }
+        }
         maven { url = uri("https://maven.aliyun.com/repository/google") }
         maven { url = uri("https://maven.aliyun.com/repository/public") }
         maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
